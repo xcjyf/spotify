@@ -1,0 +1,18 @@
+PODS:
+  - LookinServer (1.2.8):
+    - LookinServer/Core (= 1.2.8)
+  - LookinServer/Core (1.2.8)
+
+DEPENDENCIES:
+  - LookinServer (from `LocalPods/LookinServer`)
+
+EXTERNAL SOURCES:
+  LookinServer:
+    :path: LocalPods/LookinServer
+
+SPEC CHECKSUMS:
+  LookinServer: 8924231d5b16a0afbcf62667f4ec0c94853f7f6f
+
+PODFILE CHECKSUM: 608ea16643b1d5f9d128f3a8375e1c259acfaaa6
+
+COCOAPODS: 1.16.2
