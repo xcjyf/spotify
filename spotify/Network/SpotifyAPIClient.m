@@ -1,4 +1,5 @@
 #import "SpotifyAPIClient.h"
+#import "SpotifyDiskCache.h"
 
 static NSString *JoinArtists(NSArray *artists) {
     if (![artists isKindOfClass:[NSArray class]]) return @"";
@@ -12,6 +13,16 @@ static NSString *JoinArtists(NSArray *artists) {
         }
     }
     return [names componentsJoinedByString:@" / "];
+}
+
+static NSArray *ArtistIdentities(NSArray *raw) {
+    NSMutableArray *artists = [NSMutableArray array];
+    for (NSDictionary *entry in [raw isKindOfClass:NSArray.class] ? raw : @[]) {
+        if (![entry isKindOfClass:NSDictionary.class] || ![entry[@"name"] isKindOfClass:NSString.class]) continue;
+        if (![entry[@"id"] respondsToSelector:@selector(longLongValue)] || [entry[@"id"] longLongValue] <= 0) continue;
+        [artists addObject:@{@"id":[entry[@"id"] description], @"name":entry[@"name"]}];
+    }
+    return artists;
 }
 
 static NSString *HTTPSURL(NSString *url) {
@@ -91,6 +102,67 @@ static NSArray<UIColor *> *PlaceholderColors(void) {
     return task;
 }
 
+- (void)requestCachedCatalogPath:(NSString *)path query:(NSDictionary *)query arrayKey:(NSString *)arrayKey
+                      completion:(void (^)(NSDictionary *, NSError *))completion {
+    static SpotifyDiskCache *diskCache;
+    static dispatch_queue_t cacheQueue;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        diskCache = [[SpotifyDiskCache alloc] initWithDirectoryName:@"SpotifyCatalog-v1" byteLimit:4 * 1024 * 1024];
+        cacheQueue = dispatch_queue_create("spotify.catalog-cache", DISPATCH_QUEUE_SERIAL);
+    });
+
+    NSURLComponents *key = [[NSURLComponents alloc] init];
+    key.path = path;
+    NSMutableArray<NSURLQueryItem *> *items = [NSMutableArray array];
+    for (NSString *name in [query.allKeys sortedArrayUsingSelector:@selector(compare:)]) {
+        [items addObject:[NSURLQueryItem queryItemWithName:name value:[query[name] description]]];
+    }
+    if (items.count) key.queryItems = items;
+    NSString *cacheKey = key.string;
+
+    dispatch_async(cacheQueue, ^{
+        NSTimeInterval age = 0;
+        NSData *data = [diskCache dataForKey:cacheKey age:&age];
+        id payload = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL] : nil;
+        NSDictionary *cached = [self isUsableCatalogResponse:payload arrayKey:arrayKey] ? payload : nil;
+
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (cached) {
+                NSLog(@"[SpotifyCatalogCache] %@ %@", age < 15 * 60 ? @"HIT" : @"STALE", cacheKey);
+                completion(cached, nil);
+                if (age < 15 * 60) return;
+            }
+
+            [self requestPath:path query:query completion:^(NSDictionary *json, NSError *error) {
+                if (error || ![self isUsableCatalogResponse:json arrayKey:arrayKey]) {
+                    if (!cached) {
+                        completion(nil, error ?: [NSError errorWithDomain:@"SpotifyAPI" code:-1
+                            userInfo:@{NSLocalizedDescriptionKey: @"目录数据暂不可用"}]);
+                    }
+                    return;
+                }
+                dispatch_async(cacheQueue, ^{
+                    NSData *fresh = [NSJSONSerialization dataWithJSONObject:json options:0 error:NULL];
+                    if (fresh) [diskCache storeData:fresh forKey:cacheKey];
+                    if (![cached isEqualToDictionary:json]) {
+                        dispatch_async(dispatch_get_main_queue(), ^{ completion(json, nil); });
+                    }
+                });
+            }];
+        });
+    });
+}
+
+- (BOOL)isUsableCatalogResponse:(id)response arrayKey:(NSString *)arrayKey {
+    if (![response isKindOfClass:NSDictionary.class]) return NO;
+    id code = response[@"code"];
+    id entries = response[arrayKey];
+    return [code respondsToSelector:@selector(integerValue)] && [code integerValue] == 200 &&
+        [entries isKindOfClass:NSArray.class] && [entries count] > 0 &&
+        [entries firstObject] && [[entries firstObject] isKindOfClass:NSDictionary.class];
+}
+
 - (NSURLSessionDataTask *)fetchPlaybackURLForSongID:(NSString *)songID completion:(SpotifyPlaybackURLCompletion)completion {
     return [self requestPath:@"/song/url/v1"
                        query:@{@"id": songID, @"level": @"standard",
@@ -117,6 +189,43 @@ static NSArray<UIColor *> *PlaceholderColors(void) {
         BOOL preview = [entry[@"freeTrialInfo"] isKindOfClass:[NSDictionary class]];
         completion(url, preview, nil);
     }];
+}
+
+- (void)artistRequest:(NSString *)path query:(NSDictionary *)query completion:(void (^)(NSDictionary *, NSError *))completion {
+    [self requestPath:path query:query completion:^(NSDictionary *json, NSError *error) {
+        if (!error && [json[@"code"] integerValue] != 200)
+            error = [NSError errorWithDomain:@"SpotifyAPI" code:[json[@"code"] integerValue] userInfo:nil];
+        completion(error ? nil : json, error);
+    }];
+}
+
+- (void)artistsForSong:(SpotifyMediaItem *)song completion:(void (^)(NSArray<NSDictionary *> *))completion {
+    if (song.artists.count || !song.identifier.length) { completion(song.artists ?: @[]); return; }
+    [self artistRequest:@"/song/detail" query:@{@"ids":song.identifier} completion:^(NSDictionary *json, NSError *error) {
+        NSDictionary *first = [json[@"songs"] firstObject];
+        song.artists = ArtistIdentities(first[@"ar"]);
+        completion(song.artists);
+    }];
+}
+
+- (NSArray *)songsFromResponse:(NSArray *)songs {
+    NSMutableArray<SpotifyMediaItem *> *items = [NSMutableArray array];
+    for (NSDictionary *song in songs) {
+        if (![song isKindOfClass:[NSDictionary class]]) continue;
+        NSString *artists = JoinArtists(song[@"ar"]);
+        SpotifyMediaItem *item = [SpotifyMediaItem itemWithTitle:song[@"name"] ?: @""
+                                                        subtitle:artists
+                                                          symbol:@"music.note"
+                                                          colors:PlaceholderColors()];
+        item.identifier = [song[@"id"] stringValue];
+        item.itemType = SpotifyMediaItemTypeSong;
+        item.coverURL = HTTPSURL(song[@"al"][@"picUrl"]);
+        item.artistName = artists;
+        item.artists = ArtistIdentities(song[@"ar"]);
+        item.duration = [song[@"dt"] integerValue];
+        [items addObject:item];
+    }
+    return items;
 }
 
 - (void)fetchPortraitForArtist:(NSString *)artistID completion:(void (^)(NSString *))completion {
@@ -194,28 +303,13 @@ static NSArray<UIColor *> *PlaceholderColors(void) {
         id result = json[@"result"];
         id rawSongs = [result isKindOfClass:[NSDictionary class]] ? result[@"songs"] : nil;
         NSArray *songs = [rawSongs isKindOfClass:[NSArray class]] ? rawSongs : @[];
-        NSMutableArray<SpotifyMediaItem *> *items = [NSMutableArray array];
-        for (NSDictionary *song in songs) {
-            if (![song isKindOfClass:[NSDictionary class]]) continue;
-            NSString *artists = JoinArtists(song[@"ar"]);
-            SpotifyMediaItem *item = [SpotifyMediaItem itemWithTitle:song[@"name"] ?: @""
-                                                            subtitle:artists
-                                                              symbol:@"music.note"
-                                                              colors:PlaceholderColors()];
-            item.identifier = [song[@"id"] stringValue];
-            item.itemType = SpotifyMediaItemTypeSong;
-            item.coverURL = HTTPSURL(song[@"al"][@"picUrl"]);
-            item.artistName = artists;
-            item.duration = [song[@"dt"] integerValue];
-            [items addObject:item];
-        }
-        completion(items, nil);
+        completion([self songsFromResponse:songs], nil);
     }];
 }
 
 - (void)fetchRecommendPlaylistsWithLimit:(NSInteger)limit completion:(SpotifyItemsCompletion)completion {
-    [self requestPath:@"/personalized/playlist"
-               query:@{@"limit": @(limit)}
+    [self requestCachedCatalogPath:@"/personalized/playlist"
+                           query:@{@"limit": @(limit)} arrayKey:@"result"
           completion:^(NSDictionary *json, NSError *error) {
         if (error) {
             completion(@[], error);
@@ -240,8 +334,8 @@ static NSArray<UIColor *> *PlaceholderColors(void) {
 }
 
 - (void)fetchNewSongsWithLimit:(NSInteger)limit completion:(SpotifyItemsCompletion)completion {
-    [self requestPath:@"/personalized/newsong"
-               query:@{@"limit": @(limit)}
+    [self requestCachedCatalogPath:@"/personalized/newsong"
+                           query:@{@"limit": @(limit)} arrayKey:@"result"
           completion:^(NSDictionary *json, NSError *error) {
         if (error) {
             completion(@[], error);
@@ -266,6 +360,7 @@ static NSArray<UIColor *> *PlaceholderColors(void) {
             item.itemType = SpotifyMediaItemTypeSong;
             item.coverURL = cover;
             item.artistName = artists;
+            item.artists = ArtistIdentities(song[@"ar"] ?: song[@"artists"]);
             id duration = song[@"dt"];
             if (![duration respondsToSelector:@selector(integerValue)]) duration = song[@"duration"];
             item.duration = [duration respondsToSelector:@selector(integerValue)] ? [duration integerValue] : 0;
@@ -275,10 +370,92 @@ static NSArray<UIColor *> *PlaceholderColors(void) {
     }];
 }
 
+- (void)fetchRecommendedRadioStationsWithLimit:(NSInteger)limit completion:(SpotifyItemsCompletion)completion {
+    [self requestCachedCatalogPath:@"/dj/recommend" query:@{} arrayKey:@"djRadios" completion:^(NSDictionary *json, NSError *error) {
+        NSArray *stations = [json[@"djRadios"] isKindOfClass:NSArray.class] ? json[@"djRadios"] : @[];
+        NSArray<UIColor *> *colors = @[[UIColor colorWithRed:1 green:0.65 blue:0.46 alpha:1],
+                                     [UIColor colorWithRed:0.98 green:0.49 blue:0.46 alpha:1],
+                                     [UIColor colorWithRed:0.97 green:0.85 blue:0.44 alpha:1]];
+        NSMutableArray<SpotifyMediaItem *> *items = [NSMutableArray array];
+        for (NSDictionary *station in stations) {
+            if (items.count >= limit) break;
+            if (![station isKindOfClass:NSDictionary.class]) continue;
+            NSNumber *identifier = station[@"id"];
+            NSString *title = station[@"name"];
+            if (![identifier isKindOfClass:NSNumber.class] || identifier.longLongValue <= 0 ||
+                ![title isKindOfClass:NSString.class] || !title.length) continue;
+            NSNumber *count = station[@"programCount"];
+            NSString *subtitle = [count isKindOfClass:NSNumber.class] ? [NSString stringWithFormat:@"%@ 期节目", count] : @"电台";
+            SpotifyMediaItem *item = [SpotifyMediaItem itemWithTitle:title subtitle:subtitle symbol:@"radio"
+                                                            colors:@[colors[items.count % colors.count]]];
+            item.identifier = identifier.stringValue;
+            item.coverURL = HTTPSURL(station[@"picUrl"]);
+            item.itemType = SpotifyMediaItemTypeRadio;
+            [items addObject:item];
+        }
+        completion(items, error);
+    }];
+}
+
+- (void)fetchRadioProgramsWithID:(NSString *)identifier limit:(NSInteger)limit completion:(SpotifyItemsCompletion)completion {
+    [self artistRequest:@"/dj/program" query:@{@"rid": identifier, @"limit": @(limit)} completion:^(NSDictionary *json, NSError *error) {
+        NSArray *programs = [json[@"programs"] isKindOfClass:NSArray.class] ? json[@"programs"] : @[];
+        NSMutableArray<SpotifyMediaItem *> *items = [NSMutableArray array];
+        for (NSDictionary *program in programs) {
+            if (![program isKindOfClass:NSDictionary.class]) continue;
+            NSDictionary *song = [program[@"mainSong"] isKindOfClass:NSDictionary.class] ? program[@"mainSong"] : nil;
+            NSNumber *trackID = program[@"mainTrackId"];
+            if (![trackID isKindOfClass:NSNumber.class] || trackID.longLongValue <= 0) trackID = song[@"id"];
+            NSString *title = program[@"name"];
+            if (![trackID isKindOfClass:NSNumber.class] || trackID.longLongValue <= 0 ||
+                ![title isKindOfClass:NSString.class] || !title.length) continue;
+
+            NSDictionary *radio = [program[@"radio"] isKindOfClass:NSDictionary.class] ? program[@"radio"] : nil;
+            NSString *station = [radio[@"name"] isKindOfClass:NSString.class] ? radio[@"name"] : @"电台节目";
+            SpotifyMediaItem *item = [SpotifyMediaItem itemWithTitle:title subtitle:station symbol:@"mic.fill" colors:PlaceholderColors()];
+            item.identifier = trackID.stringValue;
+            item.coverURL = HTTPSURL(program[@"coverUrl"]);
+            item.itemType = SpotifyMediaItemTypeSong;
+            item.artistName = station;
+            NSNumber *duration = program[@"duration"];
+            if (![duration isKindOfClass:NSNumber.class]) duration = song[@"duration"];
+            item.duration = [duration isKindOfClass:NSNumber.class] ? duration.integerValue : 0;
+            [items addObject:item];
+        }
+        completion(items, error);
+    }];
+}
+
+- (void)fetchTopArtistsWithLimit:(NSInteger)limit completion:(SpotifyItemsCompletion)completion {
+    [self requestCachedCatalogPath:@"/top/artists" query:@{@"limit": @(limit)} arrayKey:@"artists" completion:^(NSDictionary *json, NSError *error) {
+        NSArray *artists = [json[@"artists"] isKindOfClass:NSArray.class] ? json[@"artists"] : @[];
+        NSMutableArray<SpotifyMediaItem *> *items = [NSMutableArray array];
+        for (id artist in artists) {
+            if (![artist isKindOfClass:NSDictionary.class]) continue;
+            id identifier = artist[@"id"];
+            NSString *name = artist[@"name"];
+            if (![identifier respondsToSelector:@selector(longLongValue)] || [identifier longLongValue] <= 0 ||
+                ![name isKindOfClass:NSString.class] || !name.length) continue;
+            SpotifyMediaItem *item = [SpotifyMediaItem itemWithTitle:name subtitle:@"艺人" symbol:@"person.fill" colors:PlaceholderColors()];
+            item.identifier = [identifier description];
+            item.itemType = SpotifyMediaItemTypeArtist;
+            NSString *portrait = HTTPSURL(artist[@"img1v1Url"]);
+            item.coverURL = portrait.length ? portrait : HTTPSURL(artist[@"picUrl"]);
+            [items addObject:item];
+            if (items.count == limit) break;
+        }
+        completion(items, error);
+    }];
+}
+
 - (void)fetchTopPlaylistsWithLimit:(NSInteger)limit completion:(SpotifyItemsCompletion)completion {
-    [self requestPath:@"/top/playlist"
-               query:@{@"limit": @(limit)}
-          completion:^(NSDictionary *json, NSError *error) {
+    [self fetchTopPlaylistsForCategory:nil limit:limit completion:completion];
+}
+
+- (void)fetchTopPlaylistsForCategory:(NSString *)category limit:(NSInteger)limit completion:(SpotifyItemsCompletion)completion {
+    NSMutableDictionary *query = [@{@"limit": @(limit)} mutableCopy];
+    if (category.length) query[@"cat"] = category;
+    void (^handleResponse)(NSDictionary *, NSError *) = ^(NSDictionary *json, NSError *error) {
         if (error) {
             completion(@[], error);
             return;
@@ -298,9 +475,13 @@ static NSArray<UIColor *> *PlaceholderColors(void) {
             [items addObject:item];
         }
         completion(items, nil);
-    }];
+    };
+    if (category.length) {
+        [self requestPath:@"/top/playlist" query:query completion:handleResponse];
+    } else {
+        [self requestCachedCatalogPath:@"/top/playlist" query:query arrayKey:@"playlists" completion:handleResponse];
+    }
 }
-
 
 - (void)fetchPlaylistTracksWithId:(NSString *)playlistId limit:(NSInteger)limit completion:(SpotifyItemsCompletion)completion {
     [self requestPath:@"/playlist/track/all"
@@ -311,22 +492,7 @@ static NSArray<UIColor *> *PlaceholderColors(void) {
             return;
         }
         NSArray *songs = json[@"songs"];
-        NSMutableArray<SpotifyMediaItem *> *items = [NSMutableArray array];
-        for (NSDictionary *song in songs) {
-            if (![song isKindOfClass:[NSDictionary class]]) continue;
-            NSString *artists = JoinArtists(song[@"ar"]);
-            SpotifyMediaItem *item = [SpotifyMediaItem itemWithTitle:song[@"name"] ?: @""
-                                                            subtitle:artists
-                                                              symbol:@"music.note"
-                                                              colors:PlaceholderColors()];
-            item.identifier = [song[@"id"] stringValue];
-            item.itemType = SpotifyMediaItemTypeSong;
-            item.coverURL = HTTPSURL(song[@"al"][@"picUrl"]);
-            item.artistName = artists;
-            item.duration = [song[@"dt"] integerValue];
-            [items addObject:item];
-        }
-        completion(items, nil);
+        completion([self songsFromResponse:songs], nil);
     }];
 }
 

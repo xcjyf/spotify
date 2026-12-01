@@ -28,6 +28,8 @@ static const NSInteger SpotifyHomeListeningSection = 4;
 @property (nonatomic, strong) UICollectionView *collectionView;
 @property (nonatomic, strong) NSArray<NSArray<SpotifyMediaItem *> *> *sections;
 @property (nonatomic, strong) NSArray<NSString *> *sectionTitles;
+@property (nonatomic, copy) NSArray<SpotifyMediaItem *> *shortcutPlaylists;
+@property (nonatomic, copy) NSArray<SpotifyMediaItem *> *shortcutArtists;
 @property (nonatomic, strong) UIScrollView *filterScrollView;
 @property (nonatomic, strong) UIStackView *musicChips;
 @property (nonatomic, strong) UIStackView *podcastChips;
@@ -44,13 +46,12 @@ static const NSInteger SpotifyHomeListeningSection = 4;
     [super viewDidLoad];
     self.view.backgroundColor = [SpotifyTheme background];
     self.episodes = @[
-        @{@"preview": @"podcast_interview", @"cover": @"cover_night", @"title": @"EP51：難做既野都係要做",
+        @{@"preview": @"podcast_interview", @"title": @"EP51：難做既野都係要做",
           @"subtitle": @"格物電台 · 4月28日", @"duration": @"1:17:28"},
-        @{@"preview": @"podcast_lecture", @"cover": @"cover_time", @"title": @"從文字看文化",
+        @{@"preview": @"podcast_lecture", @"title": @"從文字看文化",
           @"subtitle": @"人文講堂 · 4月21日", @"duration": @"27:46"}
     ];
     [self setupHeader];
-    self.visibleSections = @[@0, @1, @2, @3];
     [self setupCollectionView];
     [self loadReleases];
     [self loadData];
@@ -185,24 +186,7 @@ static const NSInteger SpotifyHomeListeningSection = 4;
 - (void)selectFilter:(SpotifyHomeFilter)filter {
     if (filter == self.selectedFilter) return;
     self.selectedFilter = filter;
-    switch (filter) {
-        case SpotifyHomeFilterAll:
-            self.visibleSections = @[@0, @1, @2, @3];
-            break;
-        case SpotifyHomeFilterMusic:
-            self.visibleSections = @[@0, @(SpotifyHomeListeningSection), @1, @2];
-            break;
-        case SpotifyHomeFilterPlaylists:
-            self.visibleSections = @[@1, @2];
-            break;
-        case SpotifyHomeFilterNewSongs:
-            self.visibleSections = @[@3];
-            break;
-        case SpotifyHomeFilterFollowing:
-        case SpotifyHomeFilterPodcasts:
-        case SpotifyHomeFilterPodcastFollowing:
-            break;
-    }
+    [self updateVisibleSections];
     [self updateFilterAppearance];
     [self.view layoutIfNeeded];
     UIView *visible = self.filterButtons[filter];
@@ -214,6 +198,35 @@ static const NSInteger SpotifyHomeListeningSection = 4;
     [self.collectionView reloadData];
     [self.collectionView setContentOffset:CGPointZero animated:NO];
     if (filter == SpotifyHomeFilterAll) [self.filterScrollView setContentOffset:CGPointZero animated:NO];
+}
+
+- (void)updateVisibleSections {
+    NSArray<NSNumber *> *sections;
+    switch (self.selectedFilter) {
+        case SpotifyHomeFilterAll:
+            sections = @[@0, @1, @2, @3];
+            break;
+        case SpotifyHomeFilterMusic:
+            sections = @[@0, @(SpotifyHomeListeningSection), @1, @2];
+            break;
+        case SpotifyHomeFilterPlaylists:
+            sections = @[@1, @2];
+            break;
+        case SpotifyHomeFilterNewSongs:
+            sections = @[@3];
+            break;
+        case SpotifyHomeFilterFollowing:
+        case SpotifyHomeFilterPodcasts:
+        case SpotifyHomeFilterPodcastFollowing:
+            return;
+    }
+    if (self.sections[2].count) {
+        self.visibleSections = sections;
+    } else {
+        NSMutableArray<NSNumber *> *availableSections = [sections mutableCopy];
+        [availableSections removeObject:@2];
+        self.visibleSections = availableSections;
+    }
 }
 
 - (NSCollectionLayoutSection *)releasesLayout {
@@ -358,7 +371,6 @@ static const NSInteger SpotifyHomeListeningSection = 4;
           @"count": @9,
           @"tracks": @[@"When Sakura Falls, My Heart Follows", @"A Fair Night, a Fair Lady",
                         @"Evangelion, Ablaze in Red", @"The Falling Petals"],
-          @"artwork": @"cover_lofi",
           @"color": [UIColor colorWithRed:0.25 green:0.19 blue:0.34 alpha:1]},
         @{@"artist": @"HOYO-MiX",
           @"album": @"於未來彼端回眸 (遊戲《崩壞3rd》原聲音樂)",
@@ -366,30 +378,64 @@ static const NSInteger SpotifyHomeListeningSection = 4;
           @"count": @22,
           @"tracks": @[@"The Banquet Operative", @"Lonely Pluto", @"A Stirring Tango",
                         @"Sinking Night", @"Halt the Ocean Breach"],
-          @"artwork": @"cover_discover",
           @"color": [UIColor colorWithRed:0.16 green:0.13 blue:0.22 alpha:1]},
         @{@"artist": @"Sān-Z, HOYO-MiX",
           @"album": @"Gambit (遊戲《絕區零》原聲音樂 · 主題曲、伴奏與特別收錄曲目完整版)",
           @"date": @"2 周前",
           @"count": @2,
           @"tracks": @[@"Gambit", @"Gambit - Instrumental"],
-          @"artwork": @"cover_weeknd",
           @"color": [UIColor colorWithRed:0.12 green:0.24 blue:0.38 alpha:1]}
     ];
 }
 
 - (void)loadData {
-    NSMutableArray *shortcuts = [[SpotifyMockData recentItems] mutableCopy];
-    for (SpotifyMediaItem *item in [SpotifyMockData popularItems]) {
-        if ([item.subtitle isEqualToString:@"艺人"] && shortcuts.count < 8) {
-            item.itemType = SpotifyMediaItemTypeArtist;
-            [shortcuts addObject:item];
-        }
-    }
-    self.sections = @[shortcuts, [SpotifyMockData radioItems], [SpotifyMockData madeForYouItems], [SpotifyMockData newSongItems]];
+    self.sections = @[@[], @[], @[], [SpotifyMockData newSongItems]];
     self.sectionTitles = @[@"", @"推荐电台", @"回味无穷", @"新歌速递"];
+    [self updateVisibleSections];
     [self.collectionView reloadData];
+    [self loadShortcutData];
+    [self loadRadioStations];
     [self loadAPIData];
+}
+
+- (void)loadRadioStations {
+    __weak typeof(self) weakSelf = self;
+    [[SpotifyAPIClient shared] fetchRecommendedRadioStationsWithLimit:3 completion:^(NSArray<SpotifyMediaItem *> *items, NSError *error) {
+        typeof(self) self = weakSelf;
+        if (!self || !items.count) return;
+        NSMutableArray *sections = [self.sections mutableCopy];
+        sections[1] = items;
+        self.sections = sections;
+        NSUInteger index = [self.visibleSections indexOfObject:@1];
+        if (index != NSNotFound && !self.isPodcastFilter && self.selectedFilter != SpotifyHomeFilterFollowing) {
+            [self.collectionView reloadSections:[NSIndexSet indexSetWithIndex:index]];
+        }
+    }];
+}
+
+- (void)loadShortcutData {
+    __weak typeof(self) weakSelf = self;
+    SpotifyAPIClient *api = [SpotifyAPIClient shared];
+    [api fetchTopPlaylistsWithLimit:6 completion:^(NSArray<SpotifyMediaItem *> *items, NSError *error) {
+        if (error) return;
+        weakSelf.shortcutPlaylists = items;
+        [weakSelf updateShortcuts];
+    }];
+    [api fetchTopArtistsWithLimit:2 completion:^(NSArray<SpotifyMediaItem *> *items, NSError *error) {
+        if (error) return;
+        weakSelf.shortcutArtists = items;
+        [weakSelf updateShortcuts];
+    }];
+}
+
+- (void)updateShortcuts {
+    NSMutableArray *sections = [self.sections mutableCopy];
+    sections[0] = [(self.shortcutPlaylists ?: @[]) arrayByAddingObjectsFromArray:self.shortcutArtists ?: @[]];
+    self.sections = sections;
+    NSUInteger visibleSection = [self.visibleSections indexOfObject:@0];
+    if (visibleSection != NSNotFound && !self.isPodcastFilter && self.selectedFilter != SpotifyHomeFilterFollowing) {
+        [self.collectionView reloadSections:[NSIndexSet indexSetWithIndex:visibleSection]];
+    }
 }
 
 - (void)loadAPIData {
@@ -399,7 +445,11 @@ static const NSInteger SpotifyHomeListeningSection = 4;
         NSMutableArray *sections = [weakSelf.sections mutableCopy];
         sections[2] = items;
         weakSelf.sections = sections;
-        if (!weakSelf.isPodcastFilter && weakSelf.selectedFilter != SpotifyHomeFilterFollowing) [weakSelf.collectionView reloadData];
+        [weakSelf updateVisibleSections];
+        if (!weakSelf.isPodcastFilter && weakSelf.selectedFilter != SpotifyHomeFilterFollowing) {
+            [weakSelf.collectionView.collectionViewLayout invalidateLayout];
+            [weakSelf.collectionView reloadData];
+        }
     }];
     [[SpotifyAPIClient shared] fetchNewSongsWithLimit:6 completion:^(NSArray<SpotifyMediaItem *> *items, NSError *error) {
         if (!weakSelf || items.count == 0) return;
@@ -432,7 +482,7 @@ static const NSInteger SpotifyHomeListeningSection = 4;
     if (self.selectedFilter == SpotifyHomeFilterPodcasts) {
         SpotifyPodcastVideoCell *cell = [collectionView dequeueReusableCellWithReuseIdentifier:@"PodcastVideo" forIndexPath:indexPath];
         NSDictionary *episode = self.episodes[indexPath.item];
-        [cell configureWithPreview:episode[@"preview"] cover:episode[@"cover"] title:episode[@"title"]
+        [cell configureWithPreview:episode[@"preview"] title:episode[@"title"]
                           subtitle:episode[@"subtitle"] duration:episode[@"duration"] showsControls:indexPath.item == 0];
         return cell;
     }
@@ -450,7 +500,6 @@ static const NSInteger SpotifyHomeListeningSection = 4;
                      albumDetails:albumDetails
                        trackCount:[release[@"count"] integerValue]
                       trackTitles:release[@"tracks"]
-                      artworkName:release[@"artwork"]
                             color:release[@"color"]];
         return cell;
     }

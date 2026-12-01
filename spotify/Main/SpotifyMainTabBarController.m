@@ -18,6 +18,9 @@
 #import "SpotifyMiniPlayerView.h"
 #import "SpotifyPlaylistDetailViewController.h"
 #import "SpotifyPlaybackState.h"
+#import "SpotifyArtistViewController.h"
+#import "SpotifyAPIClient.h"
+#import "SpotifyArtistPickerViewController.h"
 #import "Masonry.h"
 
 @interface SpotifyMainTabBarController () <UITabBarControllerDelegate>
@@ -28,6 +31,8 @@
 @property (nonatomic, weak) UIViewController *createTab;
 @property (nonatomic, weak) SpotifyCreateMenuView *createMenu;
 @property (nonatomic, strong) SpotifyPlaybackState *playbackState;
+@property (nonatomic) BOOL resolvingLibraryArtist;
+@property (nonatomic) BOOL accountIdentityReady;
 @end
 
 @implementation SpotifyMainTabBarController
@@ -37,12 +42,19 @@
     if (self) {
         _displayName = [displayName copy];
         _accountIdentifier = [accountIdentifier copy];
+        _accountIdentityReady = YES;
+        if (self.isViewLoaded) [self setupAccountSession];
     }
     return self;
 }
 
 - (void)viewDidLoad {
     [super viewDidLoad];
+    if (self.accountIdentityReady) [self setupAccountSession];
+}
+
+- (void)setupAccountSession {
+    if (self.playbackState) return;
     self.view.backgroundColor = [SpotifyTheme background];
     self.playbackState = [[SpotifyPlaybackState alloc] init];
     self.playbackState.accountKey = self.accountIdentifier.length ? [@"account." stringByAppendingString:self.accountIdentifier.lowercaseString] : @"guest";
@@ -183,7 +195,8 @@
         controller = [self settingsController];
     } else if (page == SpotifyAccountPageProfile) {
         SpotifyProfileViewController *profile = [[SpotifyProfileViewController alloc]
-            initWithDisplayName:self.displayName ?: @"游客" isGuest:self.accountIdentifier.length == 0];
+            initWithDisplayName:self.displayName ?: @"游客" isGuest:self.accountIdentifier.length == 0
+            playbackState:self.playbackState];
         __weak typeof(self) weakSelf = self;
         profile.settingsHandler = ^{
             UINavigationController *navigation = (UINavigationController *)weakSelf.selectedViewController;
@@ -236,7 +249,31 @@
 - (void)selectMediaItem:(NSNotification *)notification {
     SpotifyMediaItem *item = notification.userInfo[@"item"];
     if (!item) return;
-    if (item.itemType == SpotifyMediaItemTypePlaylist || item.itemType == SpotifyMediaItemTypeArtist) {
+    if (item.itemType == SpotifyMediaItemTypeArtist) {
+        UINavigationController *nav = (id)self.selectedViewController;
+        UIViewController *origin = nav.topViewController;
+        if (item.identifier.longLongValue > 0) {
+            [self showArtist:@{@"id":item.identifier, @"name":item.title} player:nil];
+        } else if (!self.resolvingLibraryArtist && !self.presentedViewController) {
+            self.resolvingLibraryArtist = YES;
+            __weak typeof(self) weakSelf = self;
+            [[SpotifyAPIClient shared] artistRequest:@"/cloudsearch" query:@{@"keywords":item.title, @"type":@100, @"limit":@10} completion:^(NSDictionary *json, NSError *error) {
+                typeof(self) self = weakSelf;
+                self.resolvingLibraryArtist = NO;
+                if (!self.view.window || self.selectedViewController != nav || nav.topViewController != origin ||
+                    self.presentedViewController || self.drawer || self.createMenu) return;
+                NSDictionary *result = [json[@"result"] isKindOfClass:NSDictionary.class] ? json[@"result"] : nil;
+                NSArray *matches = [result[@"artists"] isKindOfClass:NSArray.class] ? result[@"artists"] : @[];
+                SpotifyArtistPickerViewController *picker = [[SpotifyArtistPickerViewController alloc] initWithArtists:matches onSelection:^(NSDictionary *artist) {
+                    typeof(self) self = weakSelf;
+                    if (self.selectedViewController == nav && nav.topViewController == origin) [self showArtist:artist player:nil];
+                }];
+                [self presentViewController:picker animated:NO completion:nil];
+            }];
+        }
+        return;
+    }
+    if (item.itemType == SpotifyMediaItemTypePlaylist || item.itemType == SpotifyMediaItemTypeRadio) {
         SpotifyPlaylistDetailViewController *vc = [[SpotifyPlaylistDetailViewController alloc] initWithPlaylist:item];
         if ([notification.userInfo[@"likedCollection"] boolValue]) vc.favoritesState = self.playbackState;
         UINavigationController *nav = (UINavigationController *)self.selectedViewController;
@@ -252,13 +289,31 @@
     } else {
         [self.playbackState playItem:item];
     }
+    self.playbackState.sourceArtistID = notification.userInfo[@"artistID"];
     self.miniPlayer.hidden = NO;
     [self updatePlayerInsets];
+}
+
+- (void)showArtist:(NSDictionary *)artist player:(SpotifyNowPlayingViewController *)player {
+    UINavigationController *nav = (id)self.selectedViewController;
+    if (nav.transitionCoordinator || (player && (self.presentedViewController != player || player.isBeingDismissed))) return;
+    SpotifyArtistViewController *page = [[SpotifyArtistViewController alloc] initWithArtist:artist state:self.playbackState];
+    if (player) {
+        __weak typeof(self) weakSelf = self;
+        page.onReturn = ^{
+            [weakSelf presentViewController:player animated:NO completion:nil];
+        };
+    }
+    [nav pushViewController:page animated:player == nil];
+    if (player) [self dismissViewControllerAnimated:NO completion:nil];
 }
 
 - (void)openNowPlaying {
     if (!self.playbackState.item || self.presentedViewController) return;
     SpotifyNowPlayingViewController *vc = [[SpotifyNowPlayingViewController alloc] initWithPlaybackState:self.playbackState];
+    __weak typeof(self) weakSelf = self;
+    __weak typeof(vc) weakPlayer = vc;
+    vc.openArtist = ^(NSDictionary *artist) { [weakSelf showArtist:artist player:weakPlayer]; };
     [vc configureTransitionFromMiniPlayer:self.miniPlayer];
     [self presentViewController:vc animated:YES completion:nil];
 }

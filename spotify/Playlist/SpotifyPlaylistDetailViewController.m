@@ -58,7 +58,7 @@
     [self.view addSubview:back];
 
     UILabel *title = [[UILabel alloc] init];
-    title.text = self.playlist.itemType == SpotifyMediaItemTypeArtist ? @"艺人电台" : @"歌单";
+    title.text = self.playlist.itemType == SpotifyMediaItemTypeRadio ? @"电台" : @"歌单";
     title.font = [UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];
     title.textColor = [SpotifyTheme textSecondary];
     title.textAlignment = NSTextAlignmentCenter;
@@ -82,7 +82,8 @@
     header.backgroundColor = [coverColor colorWithAlphaComponent:0.42];
 
     SpotifyCoverView *cover = [[SpotifyCoverView alloc] init];
-    [cover configureWithItem:self.playlist];
+    if (self.playlist.itemType == SpotifyMediaItemTypeRadio) [cover configureWithItem:self.playlist thumbnailPixelSize:760];
+    else [cover configureWithItem:self.playlist];
     [header addSubview:cover];
 
     UILabel *name = [[UILabel alloc] init];
@@ -103,7 +104,7 @@
     self.playButton.backgroundColor = [SpotifyTheme accent];
     self.playButton.tintColor = UIColor.blackColor;
     self.playButton.layer.cornerRadius = 27;
-    self.playButton.accessibilityLabel = @"播放歌单";
+    self.playButton.accessibilityLabel = self.playlist.itemType == SpotifyMediaItemTypeRadio ? @"播放电台" : @"播放歌单";
     [self.playButton setImage:[UIImage systemImageNamed:@"play.fill"] forState:UIControlStateNormal];
     [self.playButton addTarget:self action:@selector(playPlaylist) forControlEvents:UIControlEventTouchUpInside];
     [header addSubview:self.playButton];
@@ -167,7 +168,40 @@
     }];
 }
 
+- (void)loadRadioPrograms {
+    self.playButton.enabled = NO;
+    UILabel *status = [[UILabel alloc] initWithFrame:CGRectMake(0, 0, 0, 48)];
+    status.text = @"正在加载节目…";
+    status.textColor = [SpotifyTheme textSecondary];
+    status.textAlignment = NSTextAlignmentCenter;
+    self.tableView.tableFooterView = status;
+
+    __weak typeof(self) weakSelf = self;
+    [[SpotifyAPIClient shared] fetchRadioProgramsWithID:self.playlist.identifier limit:50 completion:^(NSArray<SpotifyMediaItem *> *items, NSError *error) {
+        typeof(self) self = weakSelf;
+        if (!self) return;
+        self.tracks = items;
+        self.playButton.enabled = items.count > 0;
+        if (error) {
+            UIButton *retry = [UIButton buttonWithType:UIButtonTypeSystem];
+            retry.frame = status.frame;
+            retry.tintColor = [SpotifyTheme textPrimary];
+            [retry setTitle:@"节目加载失败，点此重试" forState:UIControlStateNormal];
+            [retry addTarget:self action:@selector(loadRadioPrograms) forControlEvents:UIControlEventTouchUpInside];
+            self.tableView.tableFooterView = retry;
+        } else {
+            status.text = @"这座电台暂无节目";
+            self.tableView.tableFooterView = items.count ? nil : status;
+        }
+        [self.tableView reloadData];
+    }];
+}
+
 - (void)loadTracks {
+    if (self.playlist.itemType == SpotifyMediaItemTypeRadio) {
+        [self loadRadioPrograms];
+        return;
+    }
     if (self.favoritesState) {
         self.tracks = self.favoritesState.likedSongs;
         self.playButton.enabled = self.tracks.count > 0;
@@ -226,7 +260,8 @@
     [[NSNotificationCenter defaultCenter] postNotificationName:SpotifyDidSelectMediaItemNotification
                                                         object:nil
                                                       userInfo:@{@"item": self.tracks[index], @"queue": self.tracks,
-                                                                 @"index": @(index), @"source": self.playlist.title ?: @""}];
+                                                                 @"index": @(index), @"source": self.playlist.title ?: @"",
+                                                                 @"origin": self.playlist.itemType == SpotifyMediaItemTypeRadio ? @"播放自电台" : @"播放自歌单"}];
 }
 
 - (void)close {

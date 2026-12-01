@@ -12,7 +12,8 @@ typedef NS_ENUM(NSInteger, SpotifyMediaItemType) {
     SpotifyMediaItemTypeSong,
     SpotifyMediaItemTypePlaylist,
     SpotifyMediaItemTypeCategory,
-    SpotifyMediaItemTypeArtist
+    SpotifyMediaItemTypeArtist,
+    SpotifyMediaItemTypeRadio
 };
 
 @interface SpotifyMediaItem : NSObject
@@ -20,12 +21,12 @@ typedef NS_ENUM(NSInteger, SpotifyMediaItemType) {
 @property (nonatomic, copy) NSString *title;
 @property (nonatomic, copy) NSString *subtitle;
 @property (nonatomic, copy) NSString *symbolName;
-@property (nonatomic, copy) NSArray<NSString *> *artworkNames;
 @property (nonatomic, copy) NSArray<UIColor *> *colors;
 
 @property (nonatomic, copy, nullable) NSString *identifier;
 @property (nonatomic, copy, nullable) NSString *coverURL;
 @property (nonatomic, copy, nullable) NSString *artistName;
+@property (nonatomic, copy) NSArray<NSDictionary *> *artists;
 @property (nonatomic, assign) NSInteger duration;
 @property (nonatomic, assign) SpotifyMediaItemType itemType;
 

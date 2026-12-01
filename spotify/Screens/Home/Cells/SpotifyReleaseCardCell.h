@@ -8,7 +8,6 @@ NS_ASSUME_NONNULL_BEGIN
                albumDetails:(NSString *)albumDetails
                  trackCount:(NSInteger)trackCount
                 trackTitles:(NSArray<NSString *> *)trackTitles
-                artworkName:(NSString *)artworkName
                       color:(UIColor *)color;
 
 @end

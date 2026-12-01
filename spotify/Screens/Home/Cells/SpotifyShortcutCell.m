@@ -41,7 +41,7 @@
 }
 
 - (void)configureWithItem:(SpotifyMediaItem *)item {
-    [self.coverView configureWithItem:item];
+    [self.coverView configureWithItem:item thumbnailPixelSize:180];
     self.titleLabel.text = item.title;
 }
 

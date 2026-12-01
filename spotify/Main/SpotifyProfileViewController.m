@@ -1,6 +1,6 @@
 #import "SpotifyProfileViewController.h"
 #import "SpotifyLibraryCell.h"
-#import "SpotifyMockData.h"
+#import "SpotifyPlaybackState.h"
 #import "SpotifyNowPlayingViewController.h"
 #import "SpotifyTheme.h"
 #import "Masonry.h"
@@ -35,18 +35,24 @@
 @interface SpotifyProfileViewController () <UITableViewDataSource, UITableViewDelegate>
 @property (nonatomic, copy) NSString *displayName;
 @property (nonatomic, assign) BOOL isGuest;
-@property (nonatomic, copy) NSArray<SpotifyMediaItem *> *playlists;
+@property (nonatomic, strong) SpotifyPlaybackState *playbackState;
+@property (nonatomic, copy) NSArray<SpotifyMediaItem *> *likedSongs;
+@property (nonatomic, strong) UILabel *followCountLabel;
+@property (nonatomic, strong) UILabel *likedCountLabel;
 @property (nonatomic, strong) UITableView *table;
 @property (nonatomic, strong) UIView *profileHeader;
 @end
 
 @implementation SpotifyProfileViewController
 
-- (instancetype)initWithDisplayName:(NSString *)displayName isGuest:(BOOL)isGuest {
+- (instancetype)initWithDisplayName:(NSString *)displayName
+                            isGuest:(BOOL)isGuest
+                      playbackState:(SpotifyPlaybackState *)playbackState {
     self = [super init];
     if (self) {
         _displayName = [displayName copy];
         _isGuest = isGuest;
+        _playbackState = playbackState;
     }
     return self;
 }
@@ -54,15 +60,34 @@
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.view.backgroundColor = [SpotifyTheme background];
-    NSArray<SpotifyMediaItem *> *library = [SpotifyMockData libraryItems];
-    NSMutableArray<SpotifyMediaItem *> *playlists = [NSMutableArray array];
-    for (SpotifyMediaItem *playlist in library) {
-        if ([playlist.symbolName isEqualToString:@"heart.fill"]) continue;
-        [playlists addObject:playlist];
-        if (playlists.count == 2) break;
-    }
-    self.playlists = playlists;
     [self setupTable];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(likedSongsChanged:)
+        name:SpotifyLikedSongsDidChangeNotification object:self.playbackState];
+    [self refreshProfile];
+}
+
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    [self refreshProfile];
+}
+
+- (void)likedSongsChanged:(NSNotification *)notification {
+    [self refreshProfile];
+}
+
+- (void)refreshProfile {
+    self.likedSongs = self.playbackState.likedSongs;
+    self.followCountLabel.text = [NSString stringWithFormat:@"关注 %lu 位艺人", (unsigned long)self.playbackState.followedArtistCount];
+    self.likedCountLabel.text = [NSString stringWithFormat:@"%lu 首", (unsigned long)self.likedSongs.count];
+    if (!self.likedSongs.count) {
+        UILabel *empty = [self labelWithText:@"还没有已点赞的歌曲" font:[SpotifyTheme body:15] color:[SpotifyTheme textSecondary]];
+        empty.frame = CGRectMake(0, 0, 0, 64);
+        empty.textAlignment = NSTextAlignmentCenter;
+        self.table.tableFooterView = empty;
+    } else {
+        self.table.tableFooterView = nil;
+    }
+    [self.table reloadData];
 }
 
 - (void)setupTable {
@@ -73,8 +98,8 @@
     self.table.rowHeight = 74;
     self.table.dataSource = self;
     self.table.delegate = self;
-    self.table.accessibilityIdentifier = @"spotify.profile.playlists";
-    [self.table registerClass:SpotifyLibraryCell.class forCellReuseIdentifier:@"ProfilePlaylist"];
+    self.table.accessibilityIdentifier = @"spotify.profile.likedSongs";
+    [self.table registerClass:SpotifyLibraryCell.class forCellReuseIdentifier:@"ProfileLikedTrack"];
     self.profileHeader = [self setupProfileHeader];
     self.table.tableHeaderView = self.profileHeader;
     [self.view addSubview:self.table];
@@ -147,9 +172,11 @@
     name.accessibilityTraits |= UIAccessibilityTraitHeader;
     UILabel *account = [self labelWithText:self.isGuest ? @"本地游客" : @"本地演示账号"
                                       font:[SpotifyTheme body:15] color:[SpotifyTheme textSecondary]];
-    UIStackView *identity = [[UIStackView alloc] initWithArrangedSubviews:@[name, account]];
+    self.followCountLabel = [self labelWithText:@"" font:[SpotifyTheme body:14] color:[SpotifyTheme textSecondary]];
+    UILabel *followers = [self labelWithText:@"粉丝 · 暂不可用" font:[SpotifyTheme body:14] color:[SpotifyTheme textSecondary]];
+    UIStackView *identity = [[UIStackView alloc] initWithArrangedSubviews:@[name, account, self.followCountLabel, followers]];
     identity.axis = UILayoutConstraintAxisVertical;
-    identity.spacing = 8;
+    identity.spacing = 5;
     [hero addSubview:identity];
 
     UILabel *editTitle = [self labelWithText:@"编辑" font:[SpotifyTheme title:15] color:[SpotifyTheme textPrimary]];
@@ -176,16 +203,11 @@
     [editTitle.heightAnchor constraintEqualToConstant:36].active = YES;
     [hero addSubview:actions];
 
-    UILabel *heading = [self labelWithText:@"歌单" font:[SpotifyTheme boldTitle:24] color:[SpotifyTheme textPrimary]];
+    UILabel *heading = [self labelWithText:@"已点赞的歌曲" font:[SpotifyTheme boldTitle:24] color:[SpotifyTheme textPrimary]];
     heading.accessibilityTraits |= UIAccessibilityTraitHeader;
-    UILabel *manage = [self labelWithText:@"管理" font:[SpotifyTheme title:15] color:[SpotifyTheme textSecondary]];
-    UIImageView *pencil = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"pencil"]];
-    pencil.tintColor = [SpotifyTheme textSecondary];
-    UIStackView *manageLabel = [[UIStackView alloc] initWithArrangedSubviews:@[pencil, manage]];
-    manageLabel.alignment = UIStackViewAlignmentCenter;
-    manageLabel.spacing = 6;
+    self.likedCountLabel = [self labelWithText:@"" font:[SpotifyTheme body:15] color:[SpotifyTheme textSecondary]];
     [header addSubview:heading];
-    [header addSubview:manageLabel];
+    [header addSubview:self.likedCountLabel];
 
     [hero mas_makeConstraints:^(MASConstraintMaker *make) {
         make.top.left.right.equalTo(header);
@@ -213,7 +235,7 @@
         make.left.equalTo(avatar);
         make.centerY.equalTo(hero.mas_bottom).offset(24);
     }];
-    [manageLabel mas_makeConstraints:^(MASConstraintMaker *make) {
+    [self.likedCountLabel mas_makeConstraints:^(MASConstraintMaker *make) {
         make.right.equalTo(identity);
         make.centerY.equalTo(heading);
     }];
@@ -221,36 +243,22 @@
 }
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
-    return self.playlists.count;
+    return self.likedSongs.count;
 }
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
-    SpotifyLibraryCell *cell = [tableView dequeueReusableCellWithIdentifier:@"ProfilePlaylist" forIndexPath:indexPath];
-    SpotifyMediaItem *playlist = self.playlists[indexPath.row];
-    SpotifyMediaItem *displayItem = [SpotifyMediaItem itemWithTitle:playlist.title subtitle:@"演示歌单"
-                                                           symbol:playlist.symbolName colors:playlist.colors];
-    displayItem.coverURL = playlist.coverURL;
-    [cell configureWithItem:displayItem];
-    UIButton *more = [self moreButtonWithLabel:[NSString stringWithFormat:@"%@的更多选项", playlist.title]];
-    more.frame = CGRectMake(0, 0, 44, 44);
-    __weak typeof(self) weakSelf = self;
-    more.menu = [UIMenu menuWithChildren:@[
-        [UIAction actionWithTitle:@"打开歌单" image:[UIImage systemImageNamed:@"music.note.list"]
-            identifier:nil handler:^(__kindof UIAction *action) { [weakSelf openPlaylist:playlist]; }]
-    ]];
-    more.showsMenuAsPrimaryAction = YES;
-    cell.accessoryView = more;
+    SpotifyLibraryCell *cell = [tableView dequeueReusableCellWithIdentifier:@"ProfileLikedTrack" forIndexPath:indexPath];
+    [cell configureWithItem:self.likedSongs[indexPath.row]];
     return cell;
 }
 
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:NO];
-    [self openPlaylist:self.playlists[indexPath.row]];
-}
-
-- (void)openPlaylist:(SpotifyMediaItem *)playlist {
+    NSArray<SpotifyMediaItem *> *songs = self.likedSongs;
     [[NSNotificationCenter defaultCenter] postNotificationName:SpotifyDidSelectMediaItemNotification
-                                                       object:nil userInfo:@{@"item": playlist}];
+                                                       object:self
+                                                     userInfo:@{@"item":songs[indexPath.row], @"queue":songs,
+                                                                @"index":@(indexPath.row), @"source":@"已点赞的歌曲"}];
 }
 
 - (void)openSettings {

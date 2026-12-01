@@ -1,4 +1,5 @@
 #import "SpotifyPodcastCells.h"
+#import "SpotifyCoverView.h"
 #import "SpotifyTheme.h"
 #import "Masonry.h"
 
@@ -27,7 +28,7 @@ static UIImageView *Symbol(NSString *name, CGFloat size) {
 
 @interface SpotifyPodcastVideoCell ()
 @property (nonatomic, strong) UIImageView *preview;
-@property (nonatomic, strong) UIImageView *cover;
+@property (nonatomic, strong) SpotifyCoverView *cover;
 @property (nonatomic, strong) UILabel *title;
 @property (nonatomic, strong) UILabel *subtitle;
 @property (nonatomic, strong) UILabel *duration;
@@ -115,7 +116,7 @@ static UIImageView *Symbol(NSString *name, CGFloat size) {
 }
 
 - (void)setupInfo {
-    self.cover = Artwork();
+    self.cover = [[SpotifyCoverView alloc] init];
     self.cover.layer.cornerRadius = 3;
     [self.contentView addSubview:self.cover];
     [self.cover mas_makeConstraints:^(MASConstraintMaker *make) {
@@ -145,10 +146,10 @@ static UIImageView *Symbol(NSString *name, CGFloat size) {
     }];
 }
 
-- (void)configureWithPreview:(NSString *)preview cover:(NSString *)cover title:(NSString *)title
+- (void)configureWithPreview:(NSString *)preview title:(NSString *)title
                     subtitle:(NSString *)subtitle duration:(NSString *)duration showsControls:(BOOL)showsControls {
     self.preview.image = [UIImage imageNamed:preview];
-    self.cover.image = [UIImage imageNamed:cover];
+    [self.cover configureWithColors:@[[SpotifyTheme surfaceHighlight], [SpotifyTheme background]] symbol:@"mic.fill"];
     self.title.text = title;
     self.subtitle.text = subtitle;
     self.duration.text = duration;
@@ -167,12 +168,12 @@ static UIImageView *Symbol(NSString *name, CGFloat size) {
     UIView *card = self.contentView;
     card.backgroundColor = [UIColor colorWithWhite:0.125 alpha:1];
     card.layer.cornerRadius = 16;
-    NSArray *names = @[@"cover_lofi", @"cover_night", @"cover_billie", @"cover_weeknd", @"cover_release"];
+    NSArray *symbols = @[@"waveform", @"mic.fill", @"headphones", @"waveform", @"mic.fill"];
     CGFloat offsets[] = {-71, 71, -44, 44, 0};
     CGFloat sizes[] = {62, 62, 70, 70, 82};
-    for (NSInteger i = 0; i < names.count; i++) {
-        UIImageView *cover = Artwork();
-        cover.image = [UIImage imageNamed:names[i]];
+    for (NSInteger i = 0; i < symbols.count; i++) {
+        SpotifyCoverView *cover = [[SpotifyCoverView alloc] init];
+        [cover configureWithColors:@[[SpotifyTheme surfaceHighlight], [SpotifyTheme background]] symbol:symbols[i]];
         cover.layer.cornerRadius = 4;
         [card addSubview:cover];
         CGFloat offset = offsets[i], size = sizes[i];

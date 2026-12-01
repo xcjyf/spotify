@@ -1,9 +1,9 @@
 #import "SpotifyRadioCell.h"
-#import "SpotifyModels.h"
+#import "SpotifyCoverView.h"
 #import "SpotifyTheme.h"
 #import "Masonry.h"
 
-@interface SpotifyRadioDiscView : UIImageView
+@interface SpotifyRadioDiscView : SpotifyCoverView
 @end
 
 @implementation SpotifyRadioDiscView
@@ -15,7 +15,7 @@
 
 @interface SpotifyRadioCell ()
 @property (nonatomic, strong) UIView *poster;
-@property (nonatomic, strong) NSArray<UIImageView *> *discs;
+@property (nonatomic, strong) NSArray<SpotifyCoverView *> *discs;
 @property (nonatomic, strong) UILabel *station;
 @property (nonatomic, strong) UILabel *artists;
 @end
@@ -35,9 +35,7 @@
         }];
         NSMutableArray *images = [NSMutableArray array];
         for (NSUInteger i = 0; i < 3; i++) {
-            UIImageView *image = [[SpotifyRadioDiscView alloc] init];
-            image.clipsToBounds = YES;
-            image.contentMode = UIViewContentModeScaleAspectFill;
+            SpotifyCoverView *image = [[SpotifyRadioDiscView alloc] init];
             [_poster addSubview:image];
             [image mas_makeConstraints:^(MASConstraintMaker *make) {
                 make.centerY.equalTo(self.poster.mas_bottom).multipliedBy(0.48);
@@ -91,9 +89,13 @@
     self.poster.backgroundColor = item.colors.firstObject;
     self.station.text = item.title;
     self.artists.text = item.subtitle;
-    [self.discs enumerateObjectsUsingBlock:^(UIImageView *image, NSUInteger i, BOOL *stop) {
-        image.image = i < item.artworkNames.count ? [UIImage imageNamed:item.artworkNames[i]] : nil;
-    }];
+    [self.discs[0] configureWithColors:@[[SpotifyTheme surfaceHighlight], [SpotifyTheme background]] symbol:@"waveform"];
+    [self.discs[1] configureWithColors:@[[SpotifyTheme surfaceHighlight], [SpotifyTheme background]] symbol:@"waveform"];
+    [self.discs[2] configureWithItem:item thumbnailPixelSize:320];
+    self.isAccessibilityElement = YES;
+    self.accessibilityTraits = UIAccessibilityTraitButton;
+    self.accessibilityLabel = item.title;
+    self.accessibilityValue = item.subtitle;
 }
 
 @end

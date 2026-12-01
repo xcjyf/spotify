@@ -64,6 +64,7 @@ static BOOL MatchesSong(NSDictionary *entry, SpotifyMediaItem *song) {
         song.identifier = StoredText(entry[@"identifier"]);
         song.coverURL = StoredText(entry[@"coverURL"]);
         song.artistName = artist;
+        song.artists = [entry[@"artists"] isKindOfClass:NSArray.class] ? entry[@"artists"] : @[];
         id duration = entry[@"duration"];
         song.duration = [duration isKindOfClass:[NSNumber class]] ? [duration integerValue] : 0;
         [songs addObject:song];
@@ -87,6 +88,7 @@ static BOOL MatchesSong(NSDictionary *entry, SpotifyMediaItem *song) {
         @"identifier": song.identifier ?: @"",
         @"title": song.title,
         @"artist": artist ?: @"",
+        @"artists": song.artists ?: @[],
         @"symbol": song.symbolName ?: @"",
         @"coverURL": song.coverURL ?: @"",
         @"duration": @(song.duration)

@@ -10,13 +10,12 @@ NS_ASSUME_NONNULL_BEGIN
 
 @interface SpotifyCoverView : UIView
 
-@property (nonatomic, assign) BOOL symbolHidden;
+@property (nonatomic, assign) BOOL symbolHidden;//所占图是否被隐藏
 @property (nonatomic, copy, nullable) void (^artworkDidChange)(UIImage * _Nonnull image);
 
-- (void)configureWithArtworkName:(NSString *)artworkName colors:(NSArray<UIColor *> *)colors symbol:(NSString *)symbol;
 - (void)configureWithItem:(SpotifyMediaItem *)item;
+- (void)configureWithItem:(SpotifyMediaItem *)item thumbnailPixelSize:(NSUInteger)size;
 - (void)configureWithColors:(NSArray<UIColor *> *)colors symbol:(NSString *)symbol;
-- (void)configureWithColors:(NSArray<UIColor *> *)colors symbol:(NSString *)symbol title:(nullable NSString *)title;
 
 @end
 

@@ -8,6 +8,7 @@
 #import <CoreImage/CoreImage.h>
 #import <AVKit/AVKit.h>
 #import "SpotifyAPIClient.h"
+#import "SpotifyArtistPickerViewController.h"
 #import "SpotifyImageLoader.h"
 
 NSNotificationName const SpotifyDidSelectMediaItemNotification = @"SpotifyDidSelectMediaItemNotification";
@@ -168,6 +169,7 @@ NSNotificationName const SpotifyDidSelectMediaItemNotification = @"SpotifyDidSel
 @property (nonatomic, strong) SpotifyCoverView *cover;
 @property (nonatomic, strong) UILabel *songTitle;
 @property (nonatomic, strong) UILabel *artistLabel;
+@property (nonatomic) BOOL resolvingArtist;
 @property (nonatomic, strong) UILabel *sourceLabel;
 @property (nonatomic, strong) UIButton *previousButton;
 @property (nonatomic, strong) UIButton *nextButton;
@@ -403,6 +405,7 @@ NSNotificationName const SpotifyDidSelectMediaItemNotification = @"SpotifyDidSel
     self.artistLabel = [self labelWithText:@"" size:16 secondary:YES];
     self.artistLabel.font = [[UIFontMetrics metricsForTextStyle:UIFontTextStyleSubheadline] scaledFontForFont:self.artistLabel.font];
     self.artistLabel.adjustsFontForContentSizeCategory = YES;
+    [self.artistLabel.heightAnchor constraintGreaterThanOrEqualToConstant:44].active = YES;
     self.like = [self buttonWithSymbol:@"plus.circle" label:@"收藏歌曲" action:@selector(toggleLike)];
     UIStackView *track = [[UIStackView alloc] initWithArrangedSubviews:@[self.songTitle, self.like]];
     track.spacing = 12;
@@ -410,8 +413,15 @@ NSNotificationName const SpotifyDidSelectMediaItemNotification = @"SpotifyDidSel
     [self.like.heightAnchor constraintGreaterThanOrEqualToConstant:44].active = YES;
     [content addArrangedSubview:track];
     [content setCustomSpacing:4 afterView:track];
-    [content addArrangedSubview:self.artistLabel];
-    [content setCustomSpacing:10 afterView:self.artistLabel];
+    UIButton *artistButton = [UIButton buttonWithType:UIButtonTypeCustom];
+    artistButton.accessibilityIdentifier = @"spotify.player.artist";
+    [artistButton addTarget:self action:@selector(chooseArtist) forControlEvents:UIControlEventTouchUpInside];
+    self.artistLabel.userInteractionEnabled = NO;
+    self.artistLabel.isAccessibilityElement = NO;
+    [artistButton addSubview:self.artistLabel];
+    [self.artistLabel mas_makeConstraints:^(MASConstraintMaker *make){ make.edges.equalTo(artistButton); }];
+    [content addArrangedSubview:artistButton];
+    [content setCustomSpacing:10 afterView:artistButton];
 
     self.progressSlider = [[SpotifyProgressSlider alloc] init];
     self.progressSlider.minimumTrackTintColor = UIColor.whiteColor;
@@ -540,6 +550,7 @@ NSNotificationName const SpotifyDidSelectMediaItemNotification = @"SpotifyDidSel
         [self.cover configureWithItem:item];
         self.songTitle.text = item.title;
         self.artistLabel.text = item.artistName.length ? item.artistName : item.subtitle;
+        self.artistLabel.superview.accessibilityLabel = [NSString stringWithFormat:@"查看 %@ 的歌手主页",self.artistLabel.text];
     }
     self.sourceLabel.text = self.playbackState.sourceTitle;
     self.sourceLabel.hidden = self.sourceLabel.text.length == 0;
@@ -885,6 +896,24 @@ NSNotificationName const SpotifyDidSelectMediaItemNotification = @"SpotifyDidSel
         }];
         [sheet addAction:[UIAlertAction actionWithTitle:@"关闭" style:UIAlertActionStyleCancel handler:nil]];
         [self presentViewController:sheet animated:YES completion:nil];
+    }];
+}
+
+- (void)chooseArtist {
+    if (self.resolvingArtist || self.presentedViewController || self.isBeingDismissed) return;
+    SpotifyMediaItem *song = self.playbackState.item;
+    self.resolvingArtist = YES;
+    [[SpotifyAPIClient shared] artistsForSong:song completion:^(NSArray<NSDictionary *> *artists) {
+        self.resolvingArtist = NO;
+        if (self.playbackState.item != song || !self.view.window || self.isBeingDismissed) return;
+        if (artists.count == 1 && self.openArtist) { self.openArtist(artists.firstObject); return; }
+        if (self.presentedViewController) return;
+        __weak typeof(self) weakSelf = self;
+        SpotifyArtistPickerViewController *picker = [[SpotifyArtistPickerViewController alloc] initWithArtists:artists onSelection:^(NSDictionary *artist) {
+            typeof(self) self = weakSelf;
+            if (self.openArtist && self.playbackState.item == song && self.view.window) self.openArtist(artist);
+        }];
+        [self presentViewController:picker animated:NO completion:nil];
     }];
 }
 

@@ -14,6 +14,7 @@ NS_ASSUME_NONNULL_BEGIN
 extern NSNotificationName const SpotifyDidSelectMediaItemNotification;
 
 @interface SpotifyNowPlayingViewController : UIViewController
+@property (nonatomic, copy) void (^openArtist)(NSDictionary *artist);
 - (instancetype)initWithPlaybackState:(SpotifyPlaybackState *)playbackState;
 - (void)configureTransitionFromMiniPlayer:(SpotifyMiniPlayerView *)miniPlayer;
 @end

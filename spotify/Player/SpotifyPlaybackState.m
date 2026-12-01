@@ -97,6 +97,7 @@ NSNotificationName const SpotifyLikedSongsDidChangeNotification = @"SpotifyLiked
 
 - (void)playQueue:(NSArray<SpotifyMediaItem *> *)queue atIndex:(NSInteger)index sourceTitle:(NSString *)sourceTitle {
     if (index < 0 || index >= (NSInteger)queue.count) return;
+    self.sourceArtistID = nil;
     self.originalQueue = queue;
     self.queue = queue;
     self.sourceTitle = sourceTitle;
@@ -119,6 +120,21 @@ NSNotificationName const SpotifyLikedSongsDidChangeNotification = @"SpotifyLiked
 }
 
 - (NSArray *)likedSongs { return self.favorites.songs ?: @[]; }
+
+- (NSUInteger)followedArtistCount {
+    if (!self.accountKey.length) return 0;
+    NSString *prefix = [NSString stringWithFormat:@"SpotifyFollow.%@.", self.accountKey];
+    NSDictionary *preferences = NSUserDefaults.standardUserDefaults.dictionaryRepresentation;
+    NSCharacterSet *nonDigits = NSCharacterSet.decimalDigitCharacterSet.invertedSet;
+    NSUInteger count = 0;
+    for (NSString *key in preferences) {
+        if (![key hasPrefix:prefix]) continue;
+        NSString *artistID = [key substringFromIndex:prefix.length];
+        if (!artistID.length || [artistID rangeOfCharacterFromSet:nonDigits].location != NSNotFound) continue;
+        if ([preferences[key] isKindOfClass:NSNumber.class] && [preferences[key] boolValue]) count++;
+    }
+    return count;
+}
 
 - (void)toggleLiked {
     if (!self.item.identifier.length) return;

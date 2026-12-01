@@ -159,10 +159,9 @@
                albumDetails:(NSString *)albumDetails
                  trackCount:(NSInteger)trackCount
                 trackTitles:(NSArray<NSString *> *)trackTitles
-                artworkName:(NSString *)artworkName
                       color:(UIColor *)color {
     self.contentView.backgroundColor = color;
-    [self.artwork configureWithArtworkName:artworkName colors:@[color, [SpotifyTheme background]] symbol:@"music.note"];
+    [self.artwork configureWithColors:@[color, [SpotifyTheme background]] symbol:@"music.note"];
     self.artistLabel.text = artist;
     self.albumLabel.text = albumDetails;
 
